@@ -14,19 +14,44 @@ let transcriptBuffer = [];
 let runningSummary = '';
 let summarizeTimer = null;
 let selectedModel = DEFAULT_MODEL;
-
 let lastError = null;
+let meetingStates = {};
 
 function normalizeModel(model) {
   const value = (model || '').trim();
   return VALID_MODELS.has(value) ? value : DEFAULT_MODEL;
 }
 
-// Restore running summary, chosen model, and last error from storage on service worker startup
-chrome.storage.local.get(['summary', 'lastError', 'model'], ({ summary, lastError: storedError, model }) => {
-  if (summary) {
-    runningSummary = summary;
+function ensureMeetingState(meetingId) {
+  const key = meetingId || 'unknown';
+  if (!meetingStates[key]) {
+    meetingStates[key] = {
+      transcriptBuffer: [],
+      runningSummary: '',
+      lastError: null,
+      summarizeTimer: null
+    };
   }
+  return meetingStates[key];
+}
+
+function saveMeetingStates() {
+  chrome.storage.local.set({ meetingStates }).catch(() => {});
+}
+
+// Restore running summary, chosen model, and last error from storage on service worker startup
+chrome.storage.local.get(['summary', 'lastError', 'model', 'meetingStates'], ({ summary, lastError: storedError, model, meetingStates: storedMeetings }) => {
+  if (storedMeetings && typeof storedMeetings === 'object' && Object.keys(storedMeetings).length > 0) {
+    meetingStates = storedMeetings;
+  } else if (summary) {
+    meetingStates['unknown'] = {
+      transcriptBuffer: [],
+      runningSummary: summary,
+      lastError: storedError || null,
+      summarizeTimer: null
+    };
+  }
+
   if (storedError) {
     lastError = storedError;
   }
@@ -38,41 +63,50 @@ chrome.storage.local.get(['summary', 'lastError', 'model'], ({ summary, lastErro
   }
 });
 
-
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  const meetingId = msg.meetingId || 'unknown';
+  const state = ensureMeetingState(meetingId);
+
   if (msg.type === 'CAPTION_LINE') {
-    transcriptBuffer.push(msg.text);
-    scheduleSummary();
+    state.transcriptBuffer.push(msg.text);
+    scheduleSummary(meetingId);
   }
   if (msg.type === 'GET_STATE') {
-    sendResponse({ summary: runningSummary, pendingLines: transcriptBuffer.length, error: lastError });
+    sendResponse({ summary: state.runningSummary, pendingLines: state.transcriptBuffer.length, error: state.lastError });
   }
   if (msg.type === 'RESET') {
-    transcriptBuffer = [];
-    runningSummary = '';
-    lastError = null;
-    chrome.storage.local.set({ summary: '', lastError: null });
+    state.transcriptBuffer = [];
+    state.runningSummary = '';
+    state.lastError = null;
+    if (state.summarizeTimer) {
+      clearTimeout(state.summarizeTimer);
+      state.summarizeTimer = null;
+    }
+    saveMeetingStates();
+    chrome.storage.local.set({ summary: '', lastError: null }).catch(() => {});
   }
   return true; // keep the message channel open for async sendResponse
 });
 
-function scheduleSummary() {
-  if (summarizeTimer) return;
-  summarizeTimer = setTimeout(runSummarization, SUMMARIZE_INTERVAL_MS);
+function scheduleSummary(meetingId) {
+  const state = ensureMeetingState(meetingId);
+  if (state.summarizeTimer) return;
+  state.summarizeTimer = setTimeout(() => runSummarization(meetingId), SUMMARIZE_INTERVAL_MS);
 }
 
-async function runSummarization() {
-  summarizeTimer = null;
-  if (transcriptBuffer.length === 0) return;
+async function runSummarization(meetingId) {
+  const state = ensureMeetingState(meetingId);
+  state.summarizeTimer = null;
+  if (state.transcriptBuffer.length === 0) return;
 
-  const chunk = transcriptBuffer.join('\n');
-  transcriptBuffer = [];
+  const chunk = state.transcriptBuffer.join('\n');
+  state.transcriptBuffer = [];
 
   let { apiKey, model } = await chrome.storage.local.get(['apiKey', 'model']);
   if (!apiKey) {
-    lastError = 'OpenRouter API key is missing. Add it in the extension settings.';
-    chrome.storage.local.set({ lastError });
-    broadcastMessage({ type: 'SUMMARY_ERROR', error: lastError });
+    state.lastError = 'OpenRouter API key is missing. Add it in the extension settings.';
+    chrome.storage.local.set({ lastError: state.lastError }).catch(() => {});
+    broadcastMessage({ type: 'SUMMARY_ERROR', error: state.lastError, meetingId });
     return;
   }
 
@@ -86,7 +120,7 @@ async function runSummarization() {
   const prompt = `You are maintaining a running summary of a live meeting transcript.
 
 Existing summary:
-${runningSummary || '(none yet)'}
+${state.runningSummary || '(none yet)'}
 
 New transcript chunk (most recent captions):
 ${chunk}
@@ -109,9 +143,9 @@ Update the summary. Keep it concise and bullet-pointed. Preserve key points, dec
     if (!res.ok) {
       const errText = await res.text();
       console.error('[Meet Summarizer] API error', res.status, errText);
-      lastError = `API error ${res.status}: ${errText}`;
-      chrome.storage.local.set({ lastError });
-      broadcastMessage({ type: 'SUMMARY_ERROR', error: lastError });
+      state.lastError = `API error ${res.status}: ${errText}`;
+      chrome.storage.local.set({ lastError: state.lastError }).catch(() => {});
+      broadcastMessage({ type: 'SUMMARY_ERROR', error: state.lastError, meetingId });
       return;
     }
 
@@ -119,24 +153,27 @@ Update the summary. Keep it concise and bullet-pointed. Preserve key points, dec
     const text = data.choices?.[0]?.message?.content?.trim() || '';
 
     if (text) {
-      runningSummary = text;
-      lastError = null;
-      await chrome.storage.local.set({ summary: runningSummary, lastError: null, updatedAt: Date.now() });
-      broadcastMessage({ type: 'SUMMARY_UPDATED', summary: runningSummary });
+      state.runningSummary = text;
+      state.lastError = null;
+      meetingStates[meetingId] = state;
+      await chrome.storage.local.set({ meetingStates, summary: state.runningSummary, lastError: null, updatedAt: Date.now() });
+      broadcastMessage({ type: 'SUMMARY_UPDATED', summary: state.runningSummary, meetingId });
     }
   } catch (e) {
     console.error('[Meet Summarizer] Summarization failed', e);
-    lastError = e.message || String(e);
-    chrome.storage.local.set({ lastError });
-    broadcastMessage({ type: 'SUMMARY_ERROR', error: lastError });
+    state.lastError = e.message || String(e);
+    chrome.storage.local.set({ lastError: state.lastError }).catch(() => {});
+    broadcastMessage({ type: 'SUMMARY_ERROR', error: state.lastError, meetingId });
   }
+
+  saveMeetingStates();
 }
 
 function broadcastMessage(message) {
   try {
     chrome.runtime.sendMessage(message).catch(() => { });
   } catch (e) {
-    console.warn("[Meet Summarizer] can't broadcast to extension context:", e.message);
+    console.warn('[Meet Summarizer] can\'t broadcast to extension context:', e.message);
   }
 
   chrome.tabs.query({ url: 'https://meet.google.com/*' }, (tabs) => {
@@ -145,7 +182,7 @@ function broadcastMessage(message) {
       try {
         chrome.tabs.sendMessage(tab.id, message).catch(() => { });
       } catch (e) {
-        console.warn("[Meet Summarizer] can't send message to tab:", e.message);
+        console.warn('[Meet Summarizer] can\'t send message to tab:', e.message);
       }
     }
   });

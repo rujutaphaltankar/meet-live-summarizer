@@ -8,6 +8,14 @@
 (() => {
   const FINALIZE_DELAY_MS = 1200; // wait for a caption line to stop changing before treating it as final
   const FIND_INTERVAL_MS = 2000;
+  const currentMeetingId = (() => {
+    try {
+      const match = window.location.href.match(/meet\.google\.com\/([a-z0-9-]+)/i);
+      return match?.[1] || 'unknown';
+    } catch (e) {
+      return 'unknown';
+    }
+  })();
 
   let observer = null;
   let captionsRoot = null;
@@ -85,6 +93,19 @@
     });
   }
 
+  function safeRuntimeSend(message) {
+    try {
+      if (!chrome.runtime || !chrome.runtime.id) {
+        return false;
+      }
+      chrome.runtime.sendMessage(message);
+      return true;
+    } catch (e) {
+      console.warn('[Meet Summarizer] runtime send failed:', e.message);
+      return false;
+    }
+  }
+
   function scheduleFinalize(el) {
     const existing = lineTimers.get(el);
     if (existing) clearTimeout(existing);
@@ -93,7 +114,7 @@
       const text = normalizeCaptionText(el.innerText || el.textContent || '');
       if (text && text !== lastSentText.get(el)) {
         lastSentText.set(el, text);
-        chrome.runtime.sendMessage({ type: 'CAPTION_LINE', text, ts: Date.now() });
+        safeRuntimeSend({ type: 'CAPTION_LINE', text, ts: Date.now(), meetingId: currentMeetingId });
       }
     }, FINALIZE_DELAY_MS);
 
@@ -287,7 +308,7 @@
   function init() {
     createPanel();
 
-    safeSendMessage({ type: 'GET_STATE' }, (res) => {
+    safeSendMessage({ type: 'GET_STATE', meetingId: currentMeetingId }, (res) => {
       if (res?.error) {
         updatePanelError(res.error);
       } else if (res?.summary) {
@@ -298,6 +319,7 @@
     });
 
     chrome.runtime.onMessage.addListener((msg) => {
+      if (msg.meetingId && msg.meetingId !== currentMeetingId) return;
       if (msg.type === 'SUMMARY_UPDATED') {
         updatePanelSummary(msg.summary);
       }
@@ -311,7 +333,7 @@
       if (root && root !== captionsRoot) {
         captionsRoot = root;
         attachObserver(root);
-        safeSendMessage({ type: 'CAPTIONS_FOUND' });
+        safeSendMessage({ type: 'CAPTIONS_FOUND', meetingId: currentMeetingId });
       }
     }, FIND_INTERVAL_MS);
   }
