@@ -14,38 +14,97 @@
   const lineTimers = new WeakMap();
   const lastSentText = new WeakMap();
 
+  function normalizeCaptionText(text) {
+    return String(text || '').replace(/\s+/g, ' ').trim();
+  }
+
   function findCaptionsRoot() {
-    return (
-      document.querySelector('div[aria-label="Captions"]') ||
-      document.querySelector('div[jsname="tgaKEf"]') ||
-      null
-    );
+    const selectors = [
+      'div[aria-label="Captions"]',
+      'div[aria-label="Live captions"]',
+      'div[aria-label="Subtitles"]',
+      'div[jsname="tgaKEf"]',
+      'div[aria-live="polite"]',
+      '[aria-live="polite"][role="list"]',
+      '[aria-live="polite"]',
+      '[data-sender-name]',
+      '[data-self-name]',
+      '[role="list"]',
+      '[role="log"]',
+      '[aria-label*="caption" i]',
+      '[aria-label*="transcript" i]'
+    ];
+
+    for (const selector of selectors) {
+      const el = document.querySelector(selector);
+      if (el) return el;
+    }
+
+    const candidates = Array.from(document.querySelectorAll('div, span, p'));
+    for (const el of candidates) {
+      const label = (el.getAttribute?.('aria-label') || '').toLowerCase();
+      const role = (el.getAttribute?.('role') || '').toLowerCase();
+      const text = normalizeCaptionText(el.innerText || el.textContent || '');
+      const looksLikeCaptionContainer =
+        (label.includes('caption') || label.includes('transcript')) &&
+        text.length > 0 &&
+        /[A-Za-z]{3,}/.test(text);
+      const looksLikeLiveLog =
+        (role === 'list' || role === 'log') &&
+        text.length > 0 &&
+        /[A-Za-z]{3,}/.test(text);
+
+      if (looksLikeCaptionContainer || looksLikeLiveLog) {
+        return el;
+      }
+    }
+
+    return null;
   }
 
   function extractLineElements(root) {
-    // Each row is usually a speaker block containing name + spoken text.
-    return Array.from(root.querySelectorAll('div')).filter(
-      (el) => el.children.length === 0 && el.innerText && el.innerText.trim().length > 0
-    );
+    if (!root) return [];
+
+    const seen = new Set();
+    const nodes = Array.from(root.querySelectorAll('div, span, p'));
+
+    return nodes.filter((el) => {
+      const text = normalizeCaptionText(el.innerText || el.textContent || '');
+      if (!text || text.length < 4) return false;
+      if (/^(captions?|live captions?|transcript|subtitles?)$/i.test(text)) return false;
+      if (el.closest?.('button')) return false;
+
+      const parentText = normalizeCaptionText(el.parentElement?.innerText || el.parentElement?.textContent || '');
+      if (parentText && parentText.includes(text) && parentText.length > text.length * 1.5) {
+        return false;
+      }
+
+      if (seen.has(text)) return false;
+      seen.add(text);
+      return true;
+    });
   }
 
   function scheduleFinalize(el) {
     const existing = lineTimers.get(el);
     if (existing) clearTimeout(existing);
+
     const timer = setTimeout(() => {
-      const text = el.innerText.trim();
+      const text = normalizeCaptionText(el.innerText || el.textContent || '');
       if (text && text !== lastSentText.get(el)) {
         lastSentText.set(el, text);
         chrome.runtime.sendMessage({ type: 'CAPTION_LINE', text, ts: Date.now() });
       }
     }, FINALIZE_DELAY_MS);
+
     lineTimers.set(el, timer);
   }
 
   function attachObserver(root) {
     if (observer) observer.disconnect();
     observer = new MutationObserver(() => {
-      extractLineElements(root).forEach(scheduleFinalize);
+      const lines = extractLineElements(root);
+      lines.forEach(scheduleFinalize);
     });
     observer.observe(root, { childList: true, subtree: true, characterData: true });
   }
@@ -219,6 +278,8 @@
         updatePanelError(res.error);
       } else if (res?.summary) {
         updatePanelSummary(res.summary);
+      } else {
+        panelBody.textContent = 'Waiting for conversation…';
       }
     });
 

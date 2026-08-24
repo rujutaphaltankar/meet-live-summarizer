@@ -1,0 +1,5 @@
+const { apiKey } = await chrome.storage.local.get('apiKey');
+  if (!apiKey) {
+    console.warn('[Meet Summarizer] No API key set — open the extension options page.');
+    return;
+  }
