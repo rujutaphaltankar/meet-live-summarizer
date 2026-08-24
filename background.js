@@ -2,21 +2,39 @@
 // asks Claude to fold new lines into a running summary.
 
 const SUMMARIZE_INTERVAL_MS = 6000; // how often to re-summarize (tune for latency vs. API cost)
-const MODEL = 'anthropic/claude-3.5-sonnet';
+const DEFAULT_MODEL = 'openai/gpt-4o-mini';
+const VALID_MODELS = new Set([
+  'openai/gpt-4o-mini',
+  'anthropic/claude-3.5-haiku',
+  'google/gemini-2.0-flash-exp',
+  'meta-llama/llama-3.1-8b-instruct'
+]);
 
 let transcriptBuffer = [];
 let runningSummary = '';
 let summarizeTimer = null;
+let selectedModel = DEFAULT_MODEL;
 
 let lastError = null;
 
-// Restore running summary and last error from storage on service worker startup
-chrome.storage.local.get(['summary', 'lastError'], ({ summary, lastError: storedError }) => {
+function normalizeModel(model) {
+  const value = (model || '').trim();
+  return VALID_MODELS.has(value) ? value : DEFAULT_MODEL;
+}
+
+// Restore running summary, chosen model, and last error from storage on service worker startup
+chrome.storage.local.get(['summary', 'lastError', 'model'], ({ summary, lastError: storedError, model }) => {
   if (summary) {
     runningSummary = summary;
   }
   if (storedError) {
     lastError = storedError;
+  }
+
+  const safeModel = normalizeModel(model);
+  selectedModel = safeModel;
+  if (safeModel !== model) {
+    chrome.storage.local.set({ model: safeModel }).catch(() => {});
   }
 });
 
@@ -50,11 +68,20 @@ async function runSummarization() {
   const chunk = transcriptBuffer.join('\n');
   transcriptBuffer = [];
 
-  let { apiKey } = await chrome.storage.local.get('apiKey');
+  let { apiKey, model } = await chrome.storage.local.get(['apiKey', 'model']);
   if (!apiKey) {
-    apiKey = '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';
+    lastError = 'OpenRouter API key is missing. Add it in the extension settings.';
+    chrome.storage.local.set({ lastError });
+    broadcastMessage({ type: 'SUMMARY_ERROR', error: lastError });
+    return;
   }
 
+  selectedModel = normalizeModel(model);
+  if (selectedModel !== model) {
+    await chrome.storage.local.set({ model: selectedModel });
+  }
+
+  const activeModel = selectedModel || DEFAULT_MODEL;
 
   const prompt = `You are maintaining a running summary of a live meeting transcript.
 
@@ -74,7 +101,7 @@ Update the summary. Keep it concise and bullet-pointed. Preserve key points, dec
         'Authorization': `Bearer ${apiKey}`
       },
       body: JSON.stringify({
-        model: MODEL,
+        model: activeModel,
         messages: [{ role: 'user', content: prompt }]
       })
     });
@@ -106,12 +133,20 @@ Update the summary. Keep it concise and bullet-pointed. Preserve key points, dec
 }
 
 function broadcastMessage(message) {
-  // Send to popup if open
-  chrome.runtime.sendMessage(message).catch(() => { });
-  // Send to all Google Meet tabs
+  try {
+    chrome.runtime.sendMessage(message).catch(() => { });
+  } catch (e) {
+    console.warn("[Meet Summarizer] can't broadcast to extension context:", e.message);
+  }
+
   chrome.tabs.query({ url: 'https://meet.google.com/*' }, (tabs) => {
     for (const tab of tabs) {
-      chrome.tabs.sendMessage(tab.id, message).catch(() => { });
+      if (!tab?.id) continue;
+      try {
+        chrome.tabs.sendMessage(tab.id, message).catch(() => { });
+      } catch (e) {
+        console.warn("[Meet Summarizer] can't send message to tab:", e.message);
+      }
     }
   });
 }

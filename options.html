@@ -15,6 +15,15 @@
   <h2>Meet Live Summarizer — Settings</h2>
   <label for="apiKey">OpenRouter API key</label>
   <input id="apiKey" type="password" placeholder="sk-or-..." />
+
+  <label for="model">OpenRouter model</label>
+  <select id="model">
+    <option value="openai/gpt-4o-mini">openai/gpt-4o-mini</option>
+    <option value="anthropic/claude-3.5-haiku">anthropic/claude-3.5-haiku</option>
+    <option value="google/gemini-2.0-flash-exp">google/gemini-2.0-flash-exp</option>
+    <option value="meta-llama/llama-3.1-8b-instruct">meta-llama/llama-3.1-8b-instruct</option>
+  </select>
+
   <button id="save">Save</button>
   <span id="saved"></span>
   <p>Your key is stored locally in this browser via chrome.storage and is sent directly

@@ -3,16 +3,32 @@ const statusEl = document.getElementById('status');
 
 function render(summary, pendingLines, error) {
   if (error) {
+    summaryEl.textContent = 'Waiting for conversation…';
     statusEl.innerHTML = `<span style="color: red; word-break: break-all;">Error: ${error}</span>`;
-  } else {
-    summaryEl.textContent = summary && summary.length > 0 ? summary : 'Waiting for conversation…';
-    if (typeof pendingLines === 'number') {
-      statusEl.textContent = pendingLines > 0 ? `${pendingLines} new caption line(s) queued…` : 'Up to date';
-    }
+    return;
+  }
+
+  summaryEl.textContent = summary && summary.length > 0 ? summary : 'Waiting for conversation…';
+  if (typeof pendingLines === 'number') {
+    statusEl.textContent = pendingLines > 0 ? `${pendingLines} new caption line(s) queued…` : 'Up to date';
   }
 }
 
-chrome.runtime.sendMessage({ type: 'GET_STATE' }, (res) => {
+function safeSendMessage(message, callback) {
+  try {
+    chrome.runtime.sendMessage(message, (res) => {
+      if (chrome.runtime.lastError) {
+        console.warn('[Meet Summarizer] runtime message failed:', chrome.runtime.lastError.message);
+        return;
+      }
+      callback?.(res);
+    });
+  } catch (e) {
+    console.warn('[Meet Summarizer] sendMessage failed:', e.message);
+  }
+}
+
+safeSendMessage({ type: 'GET_STATE' }, (res) => {
   render(res?.summary, res?.pendingLines, res?.error);
 });
 

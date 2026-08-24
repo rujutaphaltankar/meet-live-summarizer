@@ -270,10 +270,24 @@
     panelBody.innerHTML = `<span style="color: #ea4335;">Error: ${err}</span>`;
   }
 
+  function safeSendMessage(message, callback) {
+    try {
+      chrome.runtime.sendMessage(message, (res) => {
+        if (chrome.runtime.lastError) {
+          console.warn('[Meet Summarizer] runtime message failed:', chrome.runtime.lastError.message);
+          return;
+        }
+        callback?.(res);
+      });
+    } catch (e) {
+      console.warn('[Meet Summarizer] sendMessage failed:', e.message);
+    }
+  }
+
   function init() {
     createPanel();
 
-    chrome.runtime.sendMessage({ type: 'GET_STATE' }, (res) => {
+    safeSendMessage({ type: 'GET_STATE' }, (res) => {
       if (res?.error) {
         updatePanelError(res.error);
       } else if (res?.summary) {
@@ -297,7 +311,7 @@
       if (root && root !== captionsRoot) {
         captionsRoot = root;
         attachObserver(root);
-        chrome.runtime.sendMessage({ type: 'CAPTIONS_FOUND' });
+        safeSendMessage({ type: 'CAPTIONS_FOUND' });
       }
     }, FIND_INTERVAL_MS);
   }
