@@ -3,7 +3,7 @@
   "name": "Meet Live Summarizer",
   "version": "1.0.0",
   "description": "Real-time running summary of a Google Meet call, built from live captions.",
-  "permissions": ["storage", "scripting", "activeTab"],
+  "permissions": ["storage", "scripting", "activeTab", "downloads"],
   "host_permissions": ["https://meet.google.com/*", "https://api.anthropic.com/*", "https://openrouter.ai/*"],
   "background": { "service_worker": "background.js" },
   "content_scripts": [

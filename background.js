@@ -40,6 +40,13 @@ function saveMeetingStates() {
   chrome.storage.local.set({ meetingStates }).catch(() => {});
 }
 
+function downloadNoteAsText(note) {
+  const safeMeetingId = note.meetingId.replace(/[^a-z0-9_-]/gi, '-');
+  const filename = `meet-summary-${safeMeetingId}-${note.savedAt}.txt`;
+  const url = `data:text/plain;charset=utf-8,${encodeURIComponent(note.text)}`;
+  return chrome.downloads.download({ url, filename, saveAs: true });
+}
+
 // Restore running summary, chosen model, and last error from storage on service worker startup
 chrome.storage.local.get(['summary', 'lastError', 'model', 'meetingStates'], ({ summary, lastError: storedError, model, meetingStates: storedMeetings }) => {
   if (storedMeetings && typeof storedMeetings === 'object' && Object.keys(storedMeetings).length > 0) {
@@ -89,6 +96,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           savedAt: Date.now()
         };
         return chrome.storage.local.set({ savedNotes: [savedNote, ...notes].slice(0, MAX_SAVED_NOTES) })
+          .then(() => downloadNoteAsText(savedNote))
           .then(() => sendResponse({ savedNote }));
       }).catch(() => sendResponse({ error: 'Could not save the note.' }));
     }
