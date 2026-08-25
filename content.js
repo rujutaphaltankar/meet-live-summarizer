@@ -171,6 +171,16 @@
         border-radius: 24px;
         cursor: pointer;
       }
+      #meet-summarizer-header,
+      #meet-summarizer-badge {
+        cursor: grab;
+        user-select: none;
+        touch-action: none;
+      }
+      #meet-summarizer-header:active,
+      #meet-summarizer-badge:active {
+        cursor: grabbing;
+      }
       #meet-summarizer-header {
         padding: 12px 16px;
         border-bottom: 1px solid rgba(255, 255, 255, 0.08);
@@ -257,12 +267,65 @@
     badge.title = 'Show Meeting Summary';
     panel.appendChild(badge);
 
-    // Click collapsed panel to expand
-    panel.addEventListener('click', () => {
+    let dragState = null;
+
+    const startDrag = (event) => {
+    if (dragState) return;
+      if (event.button !== 0 || event.target.closest?.('button')) return;
+
+      const rect = panel.getBoundingClientRect();
+      dragState = {
+        offsetX: event.clientX - rect.left,
+        offsetY: event.clientY - rect.top,
+        moved: false
+      };
+      panel.setPointerCapture?.(event.pointerId);
+      event.preventDefault();
+    };
+
+    const moveDrag = (event) => {
+      if (!dragState) return;
+
+      const maxLeft = Math.max(0, window.innerWidth - panel.offsetWidth);
+      const maxTop = Math.max(0, window.innerHeight - panel.offsetHeight);
+      const left = Math.min(Math.max(0, event.clientX - dragState.offsetX), maxLeft);
+      const top = Math.min(Math.max(0, event.clientY - dragState.offsetY), maxTop);
+
+      panel.style.left = `${left}px`;
+      panel.style.top = `${top}px`;
+      panel.style.right = 'auto';
+      dragState.moved = true;
+    };
+
+    const endDrag = () => {
+      if (!dragState) return;
+      const moved = dragState.moved;
+      dragState = null;
+      if (moved) panel.dataset.dragged = 'true';
+    };
+
+    const handlePanelClick = (event) => {
+      if (panel.dataset.dragged === 'true') {
+        delete panel.dataset.dragged;
+        event.stopPropagation();
+        return;
+      }
       if (isCollapsed) {
         toggleCollapse();
       }
-    });
+    };
+
+    panelHeader.addEventListener('pointerdown', startDrag);
+    badge.addEventListener('pointerdown', startDrag);
+    panelHeader.addEventListener('mousedown', startDrag);
+    badge.addEventListener('mousedown', startDrag);
+    document.addEventListener?.('pointermove', moveDrag);
+    document.addEventListener?.('pointerup', endDrag);
+    document.addEventListener?.('mousemove', moveDrag);
+    document.addEventListener?.('mouseup', endDrag);
+
+    // Click collapsed panel to expand
+    panel.addEventListener('click', handlePanelClick);
 
     document.body.appendChild(panel);
   }
