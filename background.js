@@ -3,6 +3,7 @@
 
 const SUMMARIZE_INTERVAL_MS = 6000; // how often to re-summarize (tune for latency vs. API cost)
 const DEFAULT_MODEL = 'openai/gpt-4o-mini';
+const MAX_SAVED_NOTES = 100;
 const VALID_MODELS = new Set([
   'openai/gpt-4o-mini',
   'anthropic/claude-3.5-haiku',
@@ -73,6 +74,29 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
   if (msg.type === 'GET_STATE') {
     sendResponse({ summary: state.runningSummary, pendingLines: state.transcriptBuffer.length, error: state.lastError });
+  }
+  if (msg.type === 'SAVE_NOTE') {
+    const text = String(msg.text || '').trim();
+    if (!text) {
+      sendResponse({ error: 'There is no summary to save yet.' });
+    } else {
+      chrome.storage.local.get(['savedNotes']).then(({ savedNotes }) => {
+        const notes = Array.isArray(savedNotes) ? savedNotes : [];
+        const savedNote = {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+          meetingId,
+          text,
+          savedAt: Date.now()
+        };
+        return chrome.storage.local.set({ savedNotes: [savedNote, ...notes].slice(0, MAX_SAVED_NOTES) })
+          .then(() => sendResponse({ savedNote }));
+      }).catch(() => sendResponse({ error: 'Could not save the note.' }));
+    }
+  }
+  if (msg.type === 'GET_SAVED_NOTES') {
+    chrome.storage.local.get(['savedNotes'])
+      .then(({ savedNotes }) => sendResponse({ savedNotes: Array.isArray(savedNotes) ? savedNotes : [] }))
+      .catch(() => sendResponse({ savedNotes: [] }));
   }
   if (msg.type === 'RESET') {
     state.transcriptBuffer = [];

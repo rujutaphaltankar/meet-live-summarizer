@@ -134,6 +134,7 @@
   let panelBody = null;
   let panelHeader = null;
   let isCollapsed = false;
+  let currentSummary = '';
 
   function createPanel() {
     if (document.getElementById('meet-summarizer-panel')) return;
@@ -187,14 +188,22 @@
         display: flex;
         justify-content: space-between;
         align-items: center;
+        gap: 6px;
         font-weight: 500;
         font-size: 13px;
         background: rgba(255, 255, 255, 0.03);
       }
       #meet-summarizer-title {
+        flex: 1 1 auto;
+        min-width: 0;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
+      }
+      #meet-summarizer-toggle-btn,
+      #meet-summarizer-save-btn {
+        flex: 0 0 auto;
+        white-space: nowrap;
       }
       #meet-summarizer-toggle-btn {
         background: none;
@@ -208,6 +217,18 @@
       #meet-summarizer-toggle-btn:hover {
         background: rgba(255, 255, 255, 0.1);
         color: #fff;
+      }
+      #meet-summarizer-save-btn {
+        background: rgba(138, 180, 248, 0.15);
+        border: 1px solid rgba(138, 180, 248, 0.35);
+        border-radius: 4px;
+        color: #a8c7fa;
+        cursor: pointer;
+        font-size: 12px;
+        padding: 2px 6px;
+      }
+      #meet-summarizer-save-btn:hover {
+        background: rgba(138, 180, 248, 0.3);
       }
       #meet-summarizer-body {
         padding: 16px;
@@ -252,6 +273,26 @@
       toggleCollapse();
     });
     panelHeader.appendChild(toggleBtn);
+
+    const saveBtn = document.createElement('button');
+    saveBtn.id = 'meet-summarizer-save-btn';
+    saveBtn.textContent = 'Save note';
+    saveBtn.title = 'Save the current summary';
+    saveBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const text = currentSummary.trim();
+      if (!text) {
+        saveBtn.textContent = 'Nothing to save';
+        setTimeout(() => { saveBtn.textContent = 'Save note'; }, 1600);
+        return;
+      }
+
+      safeSendMessage({ type: 'SAVE_NOTE', text, meetingId: currentMeetingId }, (res) => {
+        saveBtn.textContent = res?.error ? 'Save failed' : 'Saved';
+        setTimeout(() => { saveBtn.textContent = 'Save note'; }, 1600);
+      });
+    });
+    panelHeader.insertBefore(saveBtn, toggleBtn);
     panel.appendChild(panelHeader);
 
     // Body
@@ -344,6 +385,7 @@
 
   function updatePanelSummary(text) {
     if (!panelBody) createPanel();
+    currentSummary = String(text || '');
     panelBody.textContent = text;
     panelBody.style.color = '#e3e3e3';
     panelBody.scrollTop = panelBody.scrollHeight;
@@ -377,6 +419,7 @@
       } else if (res?.summary) {
         updatePanelSummary(res.summary);
       } else {
+        currentSummary = '';
         panelBody.textContent = 'Waiting for conversation…';
       }
     });

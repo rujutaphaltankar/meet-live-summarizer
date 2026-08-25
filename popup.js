@@ -1,5 +1,6 @@
 const summaryEl = document.getElementById('summary');
 const statusEl = document.getElementById('status');
+const savedNotesListEl = document.getElementById('saved-notes-list');
 
 function render(summary, pendingLines, error) {
   if (error) {
@@ -28,8 +29,31 @@ function safeSendMessage(message, callback) {
   }
 }
 
+function renderSavedNotes(notes) {
+  savedNotesListEl.replaceChildren();
+  if (!notes.length) {
+    savedNotesListEl.textContent = 'No saved notes yet.';
+    return;
+  }
+
+  notes.forEach((note) => {
+    const noteEl = document.createElement('article');
+    noteEl.className = 'saved-note';
+    const timeEl = document.createElement('time');
+    timeEl.textContent = new Date(note.savedAt).toLocaleString();
+    const textEl = document.createElement('div');
+    textEl.textContent = note.text;
+    noteEl.append(timeEl, textEl);
+    savedNotesListEl.appendChild(noteEl);
+  });
+}
+
 safeSendMessage({ type: 'GET_STATE' }, (res) => {
   render(res?.summary, res?.pendingLines, res?.error);
+});
+
+safeSendMessage({ type: 'GET_SAVED_NOTES' }, (res) => {
+  renderSavedNotes(Array.isArray(res?.savedNotes) ? res.savedNotes : []);
 });
 
 // Live updates while the popup is open

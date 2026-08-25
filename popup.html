@@ -7,6 +7,10 @@
     h1 { font-size: 14px; margin: 0 0 8px; }
     #summary { white-space: pre-wrap; font-size: 13px; line-height: 1.4; max-height: 300px; overflow-y: auto; }
     #status { font-size: 11px; color: #666; margin-top: 8px; }
+    #saved-notes { margin-top: 14px; border-top: 1px solid #ddd; padding-top: 10px; }
+    #saved-notes h2 { font-size: 12px; margin: 0 0 6px; }
+    .saved-note { border: 1px solid #ddd; border-radius: 4px; padding: 7px; margin-top: 6px; }
+    .saved-note time { display: block; color: #666; font-size: 10px; margin-bottom: 4px; }
     a { font-size: 11px; }
   </style>
 </head>
@@ -14,6 +18,10 @@
   <h1>Live Meeting Summary</h1>
   <div id="summary">Waiting for conversation…</div>
   <div id="status"></div>
+  <section id="saved-notes">
+    <h2>Saved notes</h2>
+    <div id="saved-notes-list">No saved notes yet.</div>
+  </section>
   <div><a href="options.html" target="_blank">Set API key / settings</a></div>
   <script src="popup.js"></script>
 </body>
