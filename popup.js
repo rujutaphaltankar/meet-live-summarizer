@@ -1,6 +1,8 @@
 const summaryEl = document.getElementById('summary');
 const statusEl = document.getElementById('status');
 const savedNotesListEl = document.getElementById('saved-notes-list');
+const pauseBtn = document.getElementById('pause');
+let isPaused = false;
 
 function render(summary, pendingLines, error) {
   if (error) {
@@ -50,6 +52,16 @@ function renderSavedNotes(notes) {
 
 safeSendMessage({ type: 'GET_STATE' }, (res) => {
   render(res?.summary, res?.pendingLines, res?.error);
+  if (res?.status) statusEl.textContent = res.status;
+  isPaused = Boolean(res?.paused);
+  pauseBtn.textContent = isPaused ? 'Resume' : 'Pause';
+});
+
+pauseBtn.addEventListener('click', () => {
+  isPaused = !isPaused;
+  pauseBtn.textContent = isPaused ? 'Resume' : 'Pause';
+  statusEl.textContent = isPaused ? 'Paused' : 'Captions detected';
+  safeSendMessage({ type: isPaused ? 'PAUSE' : 'RESUME' });
 });
 
 safeSendMessage({ type: 'GET_SAVED_NOTES' }, (res) => {
@@ -60,6 +72,9 @@ safeSendMessage({ type: 'GET_SAVED_NOTES' }, (res) => {
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg.type === 'SUMMARY_UPDATED') {
     render(msg.summary, 0, null);
+  }
+  if (msg.type === 'STATUS_UPDATED') {
+    statusEl.textContent = msg.status;
   }
   if (msg.type === 'SUMMARY_ERROR') {
     render(null, 0, msg.error);

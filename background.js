@@ -30,8 +30,16 @@ function ensureMeetingState(meetingId) {
       transcriptBuffer: [],
       runningSummary: '',
       lastError: null,
+      status: 'Captions not detected',
+      paused: false,
       summarizeTimer: null
     };
+  }
+  if (!meetingStates[key].status) {
+    meetingStates[key].status = meetingStates[key].runningSummary ? 'Up to date' : 'Captions not detected';
+  }
+  if (typeof meetingStates[key].paused !== 'boolean') {
+    meetingStates[key].paused = false;
   }
   return meetingStates[key];
 }
@@ -76,11 +84,28 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   const state = ensureMeetingState(meetingId);
 
   if (msg.type === 'CAPTION_LINE') {
+    if (state.paused) return true;
     state.transcriptBuffer.push(msg.text);
+    state.status = 'Summarizing';
     scheduleSummary(meetingId);
   }
   if (msg.type === 'GET_STATE') {
-    sendResponse({ summary: state.runningSummary, pendingLines: state.transcriptBuffer.length, error: state.lastError });
+    sendResponse({ summary: state.runningSummary, pendingLines: state.transcriptBuffer.length, error: state.lastError, status: state.status, paused: state.paused });
+  }
+  if (msg.type === 'CAPTIONS_FOUND') {
+    if (!state.paused && state.status === 'Captions not detected') {
+      state.status = state.runningSummary ? 'Up to date' : 'Captions detected';
+    }
+  }
+  if (msg.type === 'PAUSE' || msg.type === 'RESUME') {
+    state.paused = msg.type === 'PAUSE';
+    state.status = state.paused ? 'Paused' : (state.runningSummary ? 'Up to date' : 'Captions detected');
+    if (state.paused && state.summarizeTimer) {
+      clearTimeout(state.summarizeTimer);
+      state.summarizeTimer = null;
+    }
+    saveMeetingStates();
+    broadcastMessage({ type: 'STATUS_UPDATED', status: state.status, meetingId });
   }
   if (msg.type === 'SAVE_NOTE') {
     const text = String(msg.text || '').trim();
@@ -110,6 +135,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     state.transcriptBuffer = [];
     state.runningSummary = '';
     state.lastError = null;
+    state.status = 'Captions detected';
     if (state.summarizeTimer) {
       clearTimeout(state.summarizeTimer);
       state.summarizeTimer = null;
@@ -129,7 +155,7 @@ function scheduleSummary(meetingId) {
 async function runSummarization(meetingId) {
   const state = ensureMeetingState(meetingId);
   state.summarizeTimer = null;
-  if (state.transcriptBuffer.length === 0) return;
+  if (state.paused || state.transcriptBuffer.length === 0) return;
 
   const chunk = state.transcriptBuffer.join('\n');
   state.transcriptBuffer = [];
@@ -141,6 +167,9 @@ async function runSummarization(meetingId) {
     broadcastMessage({ type: 'SUMMARY_ERROR', error: state.lastError, meetingId });
     return;
   }
+
+  state.status = 'Summarizing';
+  broadcastMessage({ type: 'STATUS_UPDATED', status: state.status, meetingId });
 
   selectedModel = normalizeModel(model);
   if (selectedModel !== model) {
@@ -187,9 +216,11 @@ Update the summary. Keep it concise and bullet-pointed. Preserve key points, dec
     if (text) {
       state.runningSummary = text;
       state.lastError = null;
+      state.status = 'Up to date';
       meetingStates[meetingId] = state;
       await chrome.storage.local.set({ meetingStates, summary: state.runningSummary, lastError: null, updatedAt: Date.now() });
       broadcastMessage({ type: 'SUMMARY_UPDATED', summary: state.runningSummary, meetingId });
+      broadcastMessage({ type: 'STATUS_UPDATED', status: state.status, meetingId });
     }
   } catch (e) {
     console.error('[Meet Summarizer] Summarization failed', e);

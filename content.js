@@ -112,6 +112,7 @@
 
     const timer = setTimeout(() => {
       const text = normalizeCaptionText(el.innerText || el.textContent || '');
+      if (isPaused) return;
       if (text && text !== lastSentText.get(el)) {
         lastSentText.set(el, text);
         safeRuntimeSend({ type: 'CAPTION_LINE', text, ts: Date.now(), meetingId: currentMeetingId });
@@ -134,7 +135,13 @@
   let panelBody = null;
   let panelHeader = null;
   let isCollapsed = false;
+  let isPaused = false;
   let currentSummary = '';
+  let statusEl = null;
+
+  function updateStatus(status) {
+    if (statusEl) statusEl.textContent = status;
+  }
 
   function createPanel() {
     if (document.getElementById('meet-summarizer-panel')) return;
@@ -200,6 +207,11 @@
         overflow: hidden;
         text-overflow: ellipsis;
       }
+      #meet-summarizer-status {
+        color: #9aa0a6;
+        flex: 0 0 auto;
+        font-size: 11px;
+      }
       #meet-summarizer-toggle-btn,
       #meet-summarizer-save-btn {
         flex: 0 0 auto;
@@ -264,6 +276,24 @@
     title.id = 'meet-summarizer-title';
     title.textContent = 'Live Meeting Summary';
     panelHeader.appendChild(title);
+
+    statusEl = document.createElement('span');
+    statusEl.id = 'meet-summarizer-status';
+    statusEl.textContent = 'Captions not detected';
+    panelHeader.appendChild(statusEl);
+
+    const pauseBtn = document.createElement('button');
+    pauseBtn.id = 'meet-summarizer-pause-btn';
+    pauseBtn.textContent = 'Pause';
+    pauseBtn.title = 'Pause caption capture';
+    pauseBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      isPaused = !isPaused;
+      pauseBtn.textContent = isPaused ? 'Resume' : 'Pause';
+      updateStatus(isPaused ? 'Paused' : (captionsRoot ? 'Captions detected' : 'Captions not detected'));
+      safeSendMessage({ type: isPaused ? 'PAUSE' : 'RESUME', meetingId: currentMeetingId });
+    });
+    panelHeader.appendChild(pauseBtn);
 
     const toggleBtn = document.createElement('button');
     toggleBtn.id = 'meet-summarizer-toggle-btn';
@@ -393,7 +423,8 @@
 
   function updatePanelError(err) {
     if (!panelBody) createPanel();
-    panelBody.innerHTML = `<span style="color: #ea4335;">Error: ${err}</span>`;
+    panelBody.textContent = `Error: ${err}`;
+    panelBody.style.color = '#ea4335';
   }
 
   function safeSendMessage(message, callback) {
@@ -414,6 +445,12 @@
     createPanel();
 
     safeSendMessage({ type: 'GET_STATE', meetingId: currentMeetingId }, (res) => {
+      if (res?.status) updateStatus(res.status);
+      if (res?.paused) {
+        isPaused = true;
+        const pauseBtn = document.getElementById('meet-summarizer-pause-btn');
+        if (pauseBtn) pauseBtn.textContent = 'Resume';
+      }
       if (res?.error) {
         updatePanelError(res.error);
       } else if (res?.summary) {
@@ -429,6 +466,9 @@
       if (msg.type === 'SUMMARY_UPDATED') {
         updatePanelSummary(msg.summary);
       }
+      if (msg.type === 'STATUS_UPDATED') {
+        updateStatus(msg.status);
+      }
       if (msg.type === 'SUMMARY_ERROR') {
         updatePanelError(msg.error);
       }
@@ -439,7 +479,13 @@
       if (root && root !== captionsRoot) {
         captionsRoot = root;
         attachObserver(root);
+        if (!isPaused) updateStatus('Captions detected');
         safeSendMessage({ type: 'CAPTIONS_FOUND', meetingId: currentMeetingId });
+      } else if (!root && captionsRoot) {
+        captionsRoot = null;
+        observer?.disconnect();
+        observer = null;
+        if (!isPaused) updateStatus('Captions not detected');
       }
     }, FIND_INTERVAL_MS);
   }
