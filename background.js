@@ -1,5 +1,5 @@
 // background.js — service worker. Buffers caption lines and periodically
-// asks Claude to fold new lines into a running summary.
+// asks the selected OpenRouter model to fold new lines into a running summary.
 
 const SUMMARIZE_INTERVAL_MS = 6000; // how often to re-summarize (tune for latency vs. API cost)
 const DEFAULT_MODEL = 'openai/gpt-4o-mini';
@@ -11,11 +11,7 @@ const VALID_MODELS = new Set([
   'meta-llama/llama-3.1-8b-instruct'
 ]);
 
-let transcriptBuffer = [];
-let runningSummary = '';
-let summarizeTimer = null;
 let selectedModel = DEFAULT_MODEL;
-let lastError = null;
 let meetingStates = {};
 
 function normalizeModel(model) {
@@ -32,8 +28,18 @@ function ensureMeetingState(meetingId) {
       lastError: null,
       status: 'Captions not detected',
       paused: false,
-      summarizeTimer: null
+      summarizeTimer: null,
+      isSummarizing: false
     };
+  }
+  if (!Array.isArray(meetingStates[key].transcriptBuffer)) {
+    meetingStates[key].transcriptBuffer = [];
+  }
+  if (typeof meetingStates[key].runningSummary !== 'string') {
+    meetingStates[key].runningSummary = '';
+  }
+  if (!Number.isInteger(meetingStates[key].generation)) {
+    meetingStates[key].generation = 0;
   }
   if (!meetingStates[key].status) {
     meetingStates[key].status = meetingStates[key].runningSummary ? 'Up to date' : 'Captions not detected';
@@ -45,7 +51,14 @@ function ensureMeetingState(meetingId) {
 }
 
 function saveMeetingStates() {
-  chrome.storage.local.set({ meetingStates }).catch(() => {});
+  const persistedStates = {};
+  Object.keys(meetingStates).forEach((key) => {
+    const { summarizeTimer, isSummarizing, ...state } = meetingStates[key];
+    persistedStates[key] = state;
+  });
+  chrome.storage.local.set({ meetingStates: persistedStates }).catch((error) => {
+    console.error('[Meet Summarizer] Could not persist meeting state:', error);
+  });
 }
 
 function downloadNoteAsText(note) {
@@ -56,7 +69,7 @@ function downloadNoteAsText(note) {
 }
 
 // Restore running summary, chosen model, and last error from storage on service worker startup
-chrome.storage.local.get(['summary', 'lastError', 'model', 'meetingStates'], ({ summary, lastError: storedError, model, meetingStates: storedMeetings }) => {
+const stateRestoration = chrome.storage.local.get(['summary', 'lastError', 'model', 'meetingStates']).then(({ summary, lastError: storedError, model, meetingStates: storedMeetings }) => {
   if (storedMeetings && typeof storedMeetings === 'object' && Object.keys(storedMeetings).length > 0) {
     meetingStates = storedMeetings;
   } else if (summary) {
@@ -64,12 +77,11 @@ chrome.storage.local.get(['summary', 'lastError', 'model', 'meetingStates'], ({ 
       transcriptBuffer: [],
       runningSummary: summary,
       lastError: storedError || null,
-      summarizeTimer: null
+      status: storedError ? 'Error' : 'Up to date',
+      paused: false,
+      summarizeTimer: null,
+      isSummarizing: false
     };
-  }
-
-  if (storedError) {
-    lastError = storedError;
   }
 
   const safeModel = normalizeModel(model);
@@ -77,16 +89,32 @@ chrome.storage.local.get(['summary', 'lastError', 'model', 'meetingStates'], ({ 
   if (safeModel !== model) {
     chrome.storage.local.set({ model: safeModel }).catch(() => {});
   }
+
+  Object.keys(meetingStates).forEach((meetingId) => {
+    const state = ensureMeetingState(meetingId);
+    state.summarizeTimer = null;
+    state.isSummarizing = false;
+    if (state.transcriptBuffer.length && !state.paused) {
+      scheduleSummary(meetingId);
+    }
+  });
+  return true;
+}).catch((error) => {
+  console.error('[Meet Summarizer] Could not restore saved state:', error);
+  return false;
 });
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+function handleRuntimeMessage(msg, _sender, sendResponse) {
   const meetingId = msg.meetingId || 'unknown';
   const state = ensureMeetingState(meetingId);
 
   if (msg.type === 'CAPTION_LINE') {
     if (state.paused) return true;
-    state.transcriptBuffer.push(msg.text);
+    const text = String(msg.text || '').trim();
+    if (!text) return true;
+    state.transcriptBuffer.push(text);
     state.status = 'Summarizing';
+    saveMeetingStates();
     scheduleSummary(meetingId);
   }
   if (msg.type === 'GET_STATE') {
@@ -95,6 +123,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg.type === 'CAPTIONS_FOUND') {
     if (!state.paused && state.status === 'Captions not detected') {
       state.status = state.runningSummary ? 'Up to date' : 'Captions detected';
+      saveMeetingStates();
     }
   }
   if (msg.type === 'PAUSE' || msg.type === 'RESUME') {
@@ -106,6 +135,21 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     }
     saveMeetingStates();
     broadcastMessage({ type: 'STATUS_UPDATED', status: state.status, meetingId });
+    if (!state.paused && state.transcriptBuffer.length) {
+      scheduleSummary(meetingId);
+    }
+  }
+  if (msg.type === 'API_KEY_UPDATED') {
+    Object.keys(meetingStates).forEach((id) => {
+      const meeting = ensureMeetingState(id);
+      if (meeting.transcriptBuffer.length && !meeting.paused) {
+        meeting.lastError = null;
+        meeting.status = 'Summarizing';
+        scheduleSummary(id);
+        broadcastMessage({ type: 'STATUS_UPDATED', status: meeting.status, meetingId: id });
+      }
+    });
+    saveMeetingStates();
   }
   if (msg.type === 'SAVE_NOTE') {
     const text = String(msg.text || '').trim();
@@ -132,6 +176,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       .catch(() => sendResponse({ savedNotes: [] }));
   }
   if (msg.type === 'RESET') {
+    state.generation += 1;
     state.transcriptBuffer = [];
     state.runningSummary = '';
     state.lastError = null;
@@ -141,44 +186,60 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       state.summarizeTimer = null;
     }
     saveMeetingStates();
-    chrome.storage.local.set({ summary: '', lastError: null }).catch(() => {});
+    chrome.storage.local.set({ summary: '', lastError: null }).catch((error) => {
+      console.error('[Meet Summarizer] Could not reset saved summary:', error);
+    });
   }
   return true; // keep the message channel open for async sendResponse
+}
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  stateRestoration.then((restored) => {
+    if (!restored) {
+      sendResponse({ error: 'Could not load saved extension state.' });
+      return;
+    }
+    handleRuntimeMessage(msg, sender, sendResponse);
+  }).catch((error) => {
+    console.error('[Meet Summarizer] Could not handle extension message:', error);
+    sendResponse({ error: 'Could not load saved extension state.' });
+  });
+  return true;
 });
 
 function scheduleSummary(meetingId) {
   const state = ensureMeetingState(meetingId);
-  if (state.summarizeTimer) return;
+  if (state.summarizeTimer || state.isSummarizing || state.paused) return;
   state.summarizeTimer = setTimeout(() => runSummarization(meetingId), SUMMARIZE_INTERVAL_MS);
 }
 
 async function runSummarization(meetingId) {
   const state = ensureMeetingState(meetingId);
   state.summarizeTimer = null;
-  if (state.paused || state.transcriptBuffer.length === 0) return;
+  if (state.paused || state.isSummarizing || state.transcriptBuffer.length === 0) return;
 
-  const chunk = state.transcriptBuffer.join('\n');
+  const lines = state.transcriptBuffer;
   state.transcriptBuffer = [];
+  const chunk = lines.join('\n');
+  const generation = state.generation;
+  state.isSummarizing = true;
 
-  let { apiKey, model } = await chrome.storage.local.get(['apiKey', 'model']);
-  if (!apiKey) {
-    state.lastError = 'OpenRouter API key is missing. Add it in the extension settings.';
-    chrome.storage.local.set({ lastError: state.lastError }).catch(() => {});
-    broadcastMessage({ type: 'SUMMARY_ERROR', error: state.lastError, meetingId });
-    return;
-  }
+  try {
+    const { apiKey, model } = await chrome.storage.local.get(['apiKey', 'model']);
+    if (!apiKey) {
+      throw new Error('OpenRouter API key is missing. Add it in the extension settings.');
+    }
 
-  state.status = 'Summarizing';
-  broadcastMessage({ type: 'STATUS_UPDATED', status: state.status, meetingId });
+    state.status = 'Summarizing';
+    broadcastMessage({ type: 'STATUS_UPDATED', status: state.status, meetingId });
 
-  selectedModel = normalizeModel(model);
-  if (selectedModel !== model) {
-    await chrome.storage.local.set({ model: selectedModel });
-  }
+    selectedModel = normalizeModel(model);
+    if (selectedModel !== model) {
+      await chrome.storage.local.set({ model: selectedModel });
+    }
+    const activeModel = selectedModel;
 
-  const activeModel = selectedModel || DEFAULT_MODEL;
-
-  const prompt = `You are maintaining a running summary of a live meeting transcript.
+    const prompt = `You are maintaining a running summary of a live meeting transcript.
 
 Existing summary:
 ${state.runningSummary || '(none yet)'}
@@ -187,8 +248,6 @@ New transcript chunk (most recent captions):
 ${chunk}
 
 Update the summary. Keep it concise and bullet-pointed. Preserve key points, decisions, and action items already captured; merge in anything new. Return only the updated summary, no preamble.`;
-
-  try {
     const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
       method: 'POST',
       headers: {
@@ -204,32 +263,41 @@ Update the summary. Keep it concise and bullet-pointed. Preserve key points, dec
     if (!res.ok) {
       const errText = await res.text();
       console.error('[Meet Summarizer] API error', res.status, errText);
-      state.lastError = `API error ${res.status}: ${errText}`;
-      chrome.storage.local.set({ lastError: state.lastError }).catch(() => {});
-      broadcastMessage({ type: 'SUMMARY_ERROR', error: state.lastError, meetingId });
-      return;
+      throw new Error(`API error ${res.status}: ${errText}`);
     }
 
     const data = await res.json();
     const text = data.choices?.[0]?.message?.content?.trim() || '';
 
-    if (text) {
-      state.runningSummary = text;
-      state.lastError = null;
-      state.status = 'Up to date';
-      meetingStates[meetingId] = state;
-      await chrome.storage.local.set({ meetingStates, summary: state.runningSummary, lastError: null, updatedAt: Date.now() });
-      broadcastMessage({ type: 'SUMMARY_UPDATED', summary: state.runningSummary, meetingId });
+    if (!text) throw new Error('OpenRouter returned an empty summary.');
+    if (generation !== state.generation) return;
+
+    await chrome.storage.local.set({
+      summary: text,
+      lastError: null,
+      updatedAt: Date.now()
+    });
+    state.runningSummary = text;
+    state.lastError = null;
+    state.status = 'Up to date';
+    broadcastMessage({ type: 'SUMMARY_UPDATED', summary: state.runningSummary, meetingId });
+    broadcastMessage({ type: 'STATUS_UPDATED', status: state.status, meetingId });
+  } catch (e) {
+    if (generation === state.generation) {
+      state.transcriptBuffer = lines.concat(state.transcriptBuffer);
+      state.lastError = e.message || String(e);
+      state.status = 'Error';
+      console.error('[Meet Summarizer] Summarization failed:', e);
+      broadcastMessage({ type: 'SUMMARY_ERROR', error: state.lastError, meetingId });
       broadcastMessage({ type: 'STATUS_UPDATED', status: state.status, meetingId });
     }
-  } catch (e) {
-    console.error('[Meet Summarizer] Summarization failed', e);
-    state.lastError = e.message || String(e);
-    chrome.storage.local.set({ lastError: state.lastError }).catch(() => {});
-    broadcastMessage({ type: 'SUMMARY_ERROR', error: state.lastError, meetingId });
+  } finally {
+    state.isSummarizing = false;
+    saveMeetingStates();
+    if (!state.lastError && state.transcriptBuffer.length && !state.paused) {
+      scheduleSummary(meetingId);
+    }
   }
-
-  saveMeetingStates();
 }
 
 function broadcastMessage(message) {
