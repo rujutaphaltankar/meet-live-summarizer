@@ -157,21 +157,21 @@
         position: fixed;
         right: 16px;
         top: 80px;
-        width: 320px;
-        height: 400px;
-        background: rgba(30, 31, 34, 0.85);
-        backdrop-filter: blur(12px);
-        -webkit-backdrop-filter: blur(12px);
-        border: 1px solid rgba(255, 255, 255, 0.12);
-        border-radius: 16px;
-        color: #e3e3e3;
+        width: 350px;
+        height: 430px;
+        background: rgba(18, 30, 25, 0.96);
+        backdrop-filter: blur(18px);
+        -webkit-backdrop-filter: blur(18px);
+        border: 1px solid rgba(211, 241, 225, 0.16);
+        border-radius: 18px;
+        color: #e9f4ed;
         font-family: 'Google Sans', Roboto, Helvetica, Arial, sans-serif;
-        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+        box-shadow: 0 18px 48px rgba(0, 0, 0, 0.34);
         z-index: 10001;
         display: flex;
         flex-direction: column;
         overflow: hidden;
-        transition: width 0.3s cubic-bezier(0.4, 0, 0.2, 1), height 0.3s cubic-bezier(0.4, 0, 0.2, 1), border-radius 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        transition: width 0.24s ease, height 0.24s ease, border-radius 0.24s ease;
       }
       #meet-summarizer-panel.collapsed {
         width: 48px;
@@ -190,65 +190,86 @@
         cursor: grabbing;
       }
       #meet-summarizer-header {
-        padding: 12px 16px;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-        display: flex;
-        justify-content: space-between;
+        padding: 13px 15px;
+        border-bottom: 1px solid rgba(211, 241, 225, 0.12);
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto auto;
+        grid-template-rows: auto auto;
         align-items: center;
-        gap: 6px;
-        font-weight: 500;
-        font-size: 13px;
-        background: rgba(255, 255, 255, 0.03);
+        gap: 7px 8px;
+        background: rgba(255, 255, 255, 0.035);
       }
       #meet-summarizer-title {
-        flex: 1 1 auto;
+        grid-column: 1;
+        grid-row: 1;
         min-width: 0;
+        color: #f1f8f3;
+        font-size: 13px;
+        font-weight: 650;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
       }
       #meet-summarizer-status {
-        color: #9aa0a6;
-        flex: 0 0 auto;
+        grid-column: 1;
+        grid-row: 2;
+        color: #a7b9ae;
         font-size: 11px;
       }
+      #meet-summarizer-pause-btn,
       #meet-summarizer-toggle-btn,
       #meet-summarizer-save-btn {
-        flex: 0 0 auto;
         white-space: nowrap;
+        cursor: pointer;
+        font-family: inherit;
+        font-size: 11px;
+        font-weight: 600;
+        transition: background 0.15s ease, border-color 0.15s ease;
+      }
+      #meet-summarizer-pause-btn {
+        grid-column: 2;
+        grid-row: 1;
+        padding: 6px 9px;
+        border: 1px solid rgba(207, 228, 214, 0.2);
+        border-radius: 8px;
+        background: rgba(255, 255, 255, 0.06);
+        color: #e0ece4;
+      }
+      #meet-summarizer-pause-btn:hover {
+        background: rgba(255, 255, 255, 0.12);
       }
       #meet-summarizer-toggle-btn {
-        background: none;
-        border: none;
-        color: #9aa0a6;
-        cursor: pointer;
-        font-size: 12px;
-        padding: 2px 6px;
-        border-radius: 4px;
+        grid-column: 2;
+        grid-row: 2;
+        padding: 3px 4px;
+        border: 0;
+        background: transparent;
+        color: #a7b9ae;
       }
       #meet-summarizer-toggle-btn:hover {
-        background: rgba(255, 255, 255, 0.1);
         color: #fff;
       }
       #meet-summarizer-save-btn {
-        background: rgba(138, 180, 248, 0.15);
-        border: 1px solid rgba(138, 180, 248, 0.35);
-        border-radius: 4px;
-        color: #a8c7fa;
-        cursor: pointer;
-        font-size: 12px;
-        padding: 2px 6px;
+        grid-column: 3;
+        grid-row: 1;
+        padding: 6px 9px;
+        border: 1px solid rgba(88, 202, 149, 0.35);
+        border-radius: 8px;
+        background: rgba(43, 157, 101, 0.2);
+        color: #a9edc8;
       }
       #meet-summarizer-save-btn:hover {
-        background: rgba(138, 180, 248, 0.3);
+        background: rgba(43, 157, 101, 0.34);
       }
       #meet-summarizer-body {
-        padding: 16px;
+        padding: 18px;
         overflow-y: auto;
         flex: 1;
         font-size: 13px;
-        line-height: 1.5;
+        line-height: 1.65;
         white-space: pre-wrap;
+        color: #dce9e0;
+        scrollbar-color: rgba(180, 205, 190, 0.35) transparent;
       }
       #meet-summarizer-badge {
         display: none;

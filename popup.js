@@ -69,7 +69,7 @@ chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
     render(res?.summary, res?.pendingLines, res?.error);
     if (res?.status) statusEl.textContent = res.status;
     isPaused = Boolean(res?.paused);
-    pauseBtn.textContent = isPaused ? 'Resume' : 'Pause';
+    pauseBtn.textContent = isPaused ? 'Resume capture' : 'Pause capture';
   });
 });
 
@@ -80,7 +80,7 @@ safeSendMessage({ type: 'GET_SAVED_NOTES' }, (res) => {
 pauseBtn.addEventListener('click', () => {
   if (!currentMeetingId) return;
   isPaused = !isPaused;
-  pauseBtn.textContent = isPaused ? 'Resume' : 'Pause';
+  pauseBtn.textContent = isPaused ? 'Resume capture' : 'Pause capture';
   statusEl.textContent = isPaused ? 'Paused' : 'Captions detected';
   safeSendMessage({ type: isPaused ? 'PAUSE' : 'RESUME', meetingId: currentMeetingId });
 });
