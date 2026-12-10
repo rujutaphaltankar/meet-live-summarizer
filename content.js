@@ -134,7 +134,7 @@
   let panel = null;
   let panelBody = null;
   let panelHeader = null;
-  let isCollapsed = false;
+  let isCollapsed = true;
   let isPaused = false;
   let currentSummary = '';
   let statusEl = null;
@@ -149,6 +149,7 @@
     // Create container
     panel = document.createElement('div');
     panel.id = 'meet-summarizer-panel';
+    panel.classList.add('collapsed');
 
     // Inject styling
     const style = document.createElement('style');
@@ -157,8 +158,11 @@
         position: fixed;
         right: 16px;
         top: 80px;
-        width: 350px;
-        height: 430px;
+        width: 370px;
+        max-width: calc(100vw - 32px);
+        height: 480px;
+        max-height: calc(100vh - 96px);
+        box-sizing: border-box;
         background: rgba(18, 30, 25, 0.96);
         backdrop-filter: blur(18px);
         -webkit-backdrop-filter: blur(18px);
@@ -262,18 +266,37 @@
         background: rgba(43, 157, 101, 0.34);
       }
       #meet-summarizer-body {
+        box-sizing: border-box;
+        margin: 14px;
         padding: 18px;
+        min-height: 0;
         overflow-y: auto;
         flex: 1;
-        font-size: 13px;
-        line-height: 1.65;
+        border: 1px solid rgba(226, 238, 229, 0.9);
+        border-radius: 12px;
+        background: #f5faf6;
+        color: #293a30;
+        font-size: 14px;
+        line-height: 1.75;
         white-space: pre-wrap;
-        color: #dce9e0;
+        overflow-wrap: anywhere;
         scrollbar-color: rgba(180, 205, 190, 0.35) transparent;
       }
       #meet-summarizer-badge {
         display: none;
+        box-sizing: border-box;
+        padding: 0;
+        border: 0;
+        border-radius: inherit;
+        background: transparent;
+        color: inherit;
         font-size: 20px;
+        font-family: inherit;
+        cursor: pointer;
+      }
+      #meet-summarizer-badge:focus-visible {
+        outline: 2px solid #a9edc8;
+        outline-offset: -5px;
       }
       #meet-summarizer-panel.collapsed #meet-summarizer-header,
       #meet-summarizer-panel.collapsed #meet-summarizer-body {
@@ -295,7 +318,7 @@
     
     const title = document.createElement('span');
     title.id = 'meet-summarizer-title';
-    title.textContent = 'Live Meeting Summary';
+    title.textContent = 'Meeting notes';
     panelHeader.appendChild(title);
 
     statusEl = document.createElement('span');
@@ -353,10 +376,12 @@
     panel.appendChild(panelBody);
 
     // Badge (visible when collapsed)
-    const badge = document.createElement('div');
+    const badge = document.createElement('button');
     badge.id = 'meet-summarizer-badge';
+    badge.type = 'button';
     badge.textContent = '📝';
-    badge.title = 'Show Meeting Summary';
+    badge.title = 'Click to open meeting notes';
+    badge.setAttribute('aria-label', 'Open meeting notes');
     panel.appendChild(badge);
 
     let dragState = null;
@@ -438,7 +463,7 @@
     if (!panelBody) createPanel();
     currentSummary = String(text || '');
     panelBody.textContent = text;
-    panelBody.style.color = '#e3e3e3';
+    panelBody.style.color = '#293a30';
     panelBody.scrollTop = panelBody.scrollHeight;
   }
 

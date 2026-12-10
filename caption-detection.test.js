@@ -6,15 +6,18 @@ const script = fs.readFileSync('./content.js', 'utf8');
 
 function makeElement(tagName = 'div', initial = {}) {
   const children = [];
+  const classes = new Set();
+  const listeners = {};
   const element = {
     tagName: tagName.toUpperCase(),
     children,
     style: {},
     classList: {
-      add() {},
-      remove() {},
-      contains() { return false; }
+      add(name) { classes.add(name); },
+      remove(name) { classes.delete(name); },
+      contains(name) { return classes.has(name); }
     },
+    listeners,
     dataset: {},
     attributes: {},
     textContent: '',
@@ -28,7 +31,25 @@ function makeElement(tagName = 'div', initial = {}) {
       children.push(child);
       return child;
     },
-    addEventListener() {},
+    insertBefore(child, reference) {
+      child.parentNode = element;
+      const index = children.indexOf(reference);
+      if (index < 0) children.push(child);
+      else children.splice(index, 0, child);
+      return child;
+    },
+    addEventListener(name, listener) {
+      listeners[name] = listeners[name] || [];
+      listeners[name].push(listener);
+    },
+    dispatchEvent(name, event = {}) {
+      event.target = event.target || element;
+      event.stopPropagation = event.stopPropagation || (() => { event.cancelBubble = true; });
+      for (let current = element; current; current = current.parentNode) {
+        (current.listeners[name] || []).forEach((listener) => listener(event));
+        if (event.cancelBubble) break;
+      }
+    },
     setAttribute(name, value) {
       this.attributes[name] = value;
     },
@@ -49,14 +70,20 @@ function makeElement(tagName = 'div', initial = {}) {
 
 const body = makeElement('body');
 const head = makeElement('head');
-const panel = makeElement('div', { id: 'meet-summarizer-panel' });
 const runtimeMessages = [];
 const documentApi = {
   body,
   head,
   getElementById(id) {
-    if (id === 'meet-summarizer-panel') return panel;
-    return null;
+    const find = (element) => {
+      if (element.id === id) return element;
+      for (const child of element.children) {
+        const match = find(child);
+        if (match) return match;
+      }
+      return null;
+    };
+    return find(body);
   },
   createElement(tag) {
     return makeElement(tag);
@@ -128,5 +155,13 @@ const sandbox = {
 };
 
 vm.runInNewContext(script, sandbox);
+const panel = documentApi.getElementById('meet-summarizer-panel');
+assert(panel, 'Expected the meeting notes panel to be created');
+assert(panel.classList.contains('collapsed'), 'Expected the notes panel to start collapsed');
+const badge = documentApi.getElementById('meet-summarizer-badge');
+badge.dispatchEvent('click');
+assert(!panel.classList.contains('collapsed'), 'Clicking the notes icon should expand the panel');
+documentApi.getElementById('meet-summarizer-toggle-btn').dispatchEvent('click');
+assert(panel.classList.contains('collapsed'), 'The minimize control should collapse the panel again');
 assert(runtimeMessages.some((msg) => msg && msg.type === 'CAPTIONS_FOUND'), 'Expected the live captions container to be detected immediately and trigger CAPTIONS_FOUND');
 console.log('caption detection test passed');
